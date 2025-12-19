@@ -1,5 +1,11 @@
-use crossterm::event::{read, Event::Key, KeyCode::Char, KeyEvent, KeyModifiers};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use crossterm::event::{read, Event,  Event::Key, KeyCode::Char, KeyEvent, KeyModifiers};
+mod terminal;
+use terminal::{Terminal, Position, View};
+use std::io::Error;
+
+
+
+
 
 
 //Defintion block of the structm the struct is public so we can access it from elsewhere like main.rs
@@ -16,40 +22,62 @@ impl Editor {
         Editor{should_quit: false}           
     }
     pub fn run (&mut self) {
-        if let Err(e) =  self.repl(){
-            panic!("{e:#?}");
-        }
-        print!("Goodbye. \r\n");
+        Terminal::initialize().unwrap();
+        let result = self.repl();
+        Terminal::terminate().unwrap();
+        result.unwrap();
     }
-    fn repl(&mut self) -> Result<(), std::io::Error> {
-        enable_raw_mode()?;
+
+ 
+
+    fn repl(&mut self) -> Result<(), Error> {
         loop {
-            /* if let keyword -> run read(). If it succeeds AND if the result is a Key event, then let me use it. Otherwise, ignore it
-            This effectively filters out mouse resizing or other events automatically without needing the verbose match block. */
-            if let Key(KeyEvent{
-                code, modifiers, kind, state
-            }) = read()? 
-            {
-                println!("Code: {code:?} Modifiers: {modifiers:?} Kind: {kind:?} State: {state:?} \r");
-                
-                match code {
-                    Char('c') if modifiers == KeyModifiers::CONTROL => {
-                        self.should_quit = true;
-                   
-                    }
-                    _ => (),
-                }
-   
-            }
+            self.refresh_screen()?;
             if self.should_quit {
-                print!("\x1b[2J");
-                break;
+                 break;
             }
+            let event = read()?;
+            self.evaluate_event(&event);  
         }
-        // ? -> if it fails here return the error to the caller.
-        disable_raw_mode()?;
         Ok(())
     }
+
+    fn evaluate_event(&mut self, event : &Event){
+        if let Key(KeyEvent{
+            code, modifiers, ..
+        }) = event
+        {
+            match code {
+                Char('c') if *modifiers == KeyModifiers::CONTROL =>{
+                    self.should_quit = true;
+                }
+                _ => (),
+            }
+        }
+    }
+
+    fn refresh_screen(&self) -> Result<(), Error>{
+        Terminal::hide_cursor()?;
+        if self.should_quit {
+            Terminal::clear_screen()?;
+            Terminal::print_stuff("Goodbye.\r\n")?;
+        }
+        else {
+            View::render()?;
+            Terminal::move_cursor_to(Position{x_cord:0, y_cord:0})?;
+        }
+        Terminal::show_cursor()?;
+        Terminal::execute()?;
+        Ok(())
+    }
+    
+
+
+
+        
+
+
+
 
 
 }
