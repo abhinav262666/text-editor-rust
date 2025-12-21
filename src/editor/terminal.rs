@@ -1,124 +1,91 @@
-use crossterm::cursor::MoveTo;
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode, size, Clear, ClearType};
-use crossterm::cursor::{Hide, Show};
-use crossterm::style::{Print};
-use std::io::{stdout, Error, Write};
+use crossterm::cursor::{Hide, MoveTo, Show};
+use crossterm::style::Print;
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, size, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{queue, Command};
-use core::fmt::Display;
+use std::io::{stdout, Error, Write};
 
-const NAME: &str = env!("CARGO_PKG_NAME");
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-
+#[derive(Copy, Clone)]
 pub struct Size {
-    pub width: u16,
-    pub height: u16,
+    pub height: usize,
+    pub width: usize,
 }
-
+#[derive(Copy, Clone, Default)]
 pub struct Position {
-    pub x_cord : u16,
-    pub y_cord : u16,
-
+    pub col: usize,
+    pub row: usize,
 }
-
+/// Represents the Terminal.
+/// Edge Case for platforms where `usize` < `u16`:
+/// Regardless of the actual size of the Terminal, this representation
+/// only spans over at most `usize::MAX` or `u16::size` rows/columns, whichever is smaller.
+/// Each size returned truncates to min(`usize::MAX`, `u16::MAX`)
+/// And should you attempt to set the caret out of these bounds, it will also be truncated.
 pub struct Terminal;
-
-pub struct View;
 
 impl Terminal {
     pub fn terminate() -> Result<(), Error> {
         Self::execute()?;
+        crossterm::execute!(std::io::stdout(), LeaveAlternateScreen)?;
         disable_raw_mode()?;
         Ok(())
     }
-
     pub fn initialize() -> Result<(), Error> {
         enable_raw_mode()?;
+        crossterm::execute!(std::io::stdout(), EnterAlternateScreen)?;
         Self::clear_screen()?;
-        Self::clear_screen()?;
-        Self::move_cursor_to(Position{x_cord:0, y_cord:0})?;
         Self::execute()?;
         Ok(())
     }
-
     pub fn clear_screen() -> Result<(), Error> {
         Self::queue_command(Clear(ClearType::All))?;
         Ok(())
     }
-
-    pub fn size() -> Result<Size, Error> {
-        let (width, height) = size()?;
-        Ok(Size {width, height})
-    }
-    
     pub fn clear_line() -> Result<(), Error> {
         Self::queue_command(Clear(ClearType::CurrentLine))?;
         Ok(())
     }
-
-    pub fn move_cursor_to(current_move : Position) -> Result<(), Error> {
-        Self::queue_command(MoveTo(current_move.x_cord, current_move.y_cord))?;
+    /// Moves the caret to the given Position.
+    /// # Arguments
+    /// * `Position` - the  `Position`to move the caret to. Will be truncated to `u16::MAX` if bigger.
+    pub fn move_caret_to(position: Position) -> Result<(), Error> {
+        // clippy::as_conversions: See doc above
+        #[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
+        Self::queue_command(MoveTo(position.col as u16, position.row as u16))?;
         Ok(())
     }
-
-    pub fn hide_cursor() ->  Result<(), Error> {
+    pub fn hide_caret() -> Result<(), Error> {
         Self::queue_command(Hide)?;
         Ok(())
     }
-
-    pub fn show_cursor() -> Result<(),Error>{
+    pub fn show_caret() -> Result<(), Error> {
         Self::queue_command(Show)?;
         Ok(())
     }
-    pub fn print_stuff<T: Display>(string: T) -> Result<(), Error> {
+    pub fn print(string: &str) -> Result<(), Error> {
         Self::queue_command(Print(string))?;
         Ok(())
     }
 
+    /// Returns the current size of this Terminal.
+    /// Edge Case for systems with `usize` < `u16`:
+    /// * A `Size` representing the terminal size. Any coordinate `z` truncated to `usize` if `usize` < `z` < `u16`
+    pub fn size() -> Result<Size, Error> {
+        let (width_u16, height_u16) = size()?;
+        // clippy::as_conversions: See doc above
+        #[allow(clippy::as_conversions)]
+        let height = height_u16 as usize;
+        // clippy::as_conversions: See doc above
+        #[allow(clippy::as_conversions)]
+        let width = width_u16 as usize;
+        Ok(Size { height, width })
+    }
     pub fn execute() -> Result<(), Error> {
         stdout().flush()?;
         Ok(())
     }
 
-    fn queue_command<T:Command>(command: T) -> Result<(), Error> {
+    fn queue_command<T: Command>(command: T) -> Result<(), Error> {
         queue!(stdout(), command)?;
-        Ok(())
-    }
-}
-
-
-impl View {
-
-    pub fn render() -> Result<(), Error>{
-        let Size { height, .. } = Terminal::size()?;
-        for current_row in 0..height {
-            Terminal::clear_line()?;
-            if current_row == height / 3 {
-                Self::draw_welcome_message()?;
-            } else {
-                Self::draw_empty_row()?;
-            }
-            if current_row + 1 < height {
-                Terminal::print_stuff("\r\n")?;
-            }
-        }
-        Ok(())
-    }
-
-    fn draw_welcome_message() -> Result<(), Error> {
-        let  mut welcome_message = format!("{NAME} editor -- version {VERSION}");
-        let width: usize = Terminal::size()?.width as usize;
-        let len: usize = welcome_message.len();
-        let padding = (width - len) / 2;
-        let spaces = " ".repeat(padding - 1);
-        welcome_message = format!("~{spaces}{welcome_message}");
-        welcome_message.truncate(width);
-        Terminal::print_stuff(welcome_message)?;
-        Ok(())
-    }
-
-    fn draw_empty_row() -> Result<(), Error> {
-        Terminal::print_stuff("~")?;
         Ok(())
     }
 }

@@ -1,83 +1,142 @@
-use crossterm::event::{read, Event,  Event::Key, KeyCode::Char, KeyEvent, KeyModifiers};
-mod terminal;
-use terminal::{Terminal, Position, View};
+use core::cmp::min;
+use crossterm::event::{
+    read,
+    Event::{self},
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
 use std::io::Error;
+mod terminal;
+mod view;
+use terminal::{Position, Size, Terminal};
+use view::View;
 
-
-
-
-
-
-//Defintion block of the structm the struct is public so we can access it from elsewhere like main.rs
-pub struct Editor {
-    should_quit: bool,
+#[derive(Copy, Clone, Default)]
+struct Location {
+    x: usize,
+    y: usize,
 }
 
-//Implementation block of the struct
+#[derive(Default)]
+pub struct Editor {
+    should_quit: bool,
+    location: Location,
+    view: View,
+}
+
 impl Editor {
-    /*The implementation signature is tells use few things : it is public, it is a function, its' name is default (commomly used to create)
-    whatever we, the implementors, consider a default version of the Editor struct */
-    pub fn default() -> Self {   
-        //The last line in a rust function if having ";" is not returned        
-        Editor{should_quit: false}           
-    }
-    pub fn run (&mut self) {
+
+    pub fn run(&mut self, file_name : Option<&str>) -> Result<(), Error> {
         Terminal::initialize().unwrap();
+        if let Some(file_name) = file_name {
+            self.view.load_file(file_name)?;
+        }
         let result = self.repl();
         Terminal::terminate().unwrap();
-        result.unwrap();
+        result
     }
-
- 
 
     fn repl(&mut self) -> Result<(), Error> {
         loop {
             self.refresh_screen()?;
             if self.should_quit {
-                 break;
+                break;
             }
             let event = read()?;
-            self.evaluate_event(&event);  
+            self.evaluate_event(&event)?;
         }
         Ok(())
     }
-
-    fn evaluate_event(&mut self, event : &Event){
-        if let Key(KeyEvent{
-            code, modifiers, ..
-        }) = event
-        {
-            match code {
-                Char('c') if *modifiers == KeyModifiers::CONTROL =>{
-                    self.should_quit = true;
-                }
-                _ => (),
+    fn move_point(&mut self, key_code: KeyCode) -> Result<(), Error> {
+        let Location { mut x, mut y } = self.location;
+        let Size { height, width } = Terminal::size()?;
+        match key_code {
+            KeyCode::Up => {
+                y = y.saturating_sub(1);
             }
+            KeyCode::Down => {
+                y = min(height.saturating_sub(1), y.saturating_add(1));
+            }
+            KeyCode::Left => {
+                x = x.saturating_sub(1);
+            }
+            KeyCode::Right => {
+                x = min(width.saturating_sub(1), x.saturating_add(1));
+            }
+            KeyCode::PageUp => {
+                y = 0;
+            }
+            KeyCode::PageDown => {
+                y = height.saturating_sub(1);
+            }
+            KeyCode::Home => {
+                x = 0;
+            }
+            KeyCode::End => {
+                x = width.saturating_sub(1);
+            }
+            _ => (),
         }
+        self.location = Location { x, y };
+        Ok(())
     }
-
-    fn refresh_screen(&self) -> Result<(), Error>{
-        Terminal::hide_cursor()?;
+    fn evaluate_event(&mut self, event: &Event) -> Result<(), Error> {
+        // 1. We match on the top-level 'Event' enum first
+        match event {
+            // Case A: It is a Key Press
+            Event::Key(KeyEvent {
+                code,
+                modifiers,
+                kind: KeyEventKind::Press,
+                ..
+            }) => {
+                match code {
+                    KeyCode::Char('c') if *modifiers == KeyModifiers::CONTROL => {
+                        self.should_quit = true;
+                    }
+                    KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::PageDown
+                    | KeyCode::PageUp
+                    | KeyCode::End
+                    | KeyCode::Home => {
+                        self.move_point(*code)?;
+                        self.view.needs_redraw = true;
+                    }
+                    _ => (),
+                }
+            }
+            
+            // Case B: It is a Window Resize
+            Event::Resize(width, height) => {
+                self.view.resize(Size {
+                    width: *width as usize,
+                    height: *height as usize,
+                });
+            }
+            
+            // Case C: Ignore everything else
+            _ => (),
+        }
+        Ok(())
+    }
+    fn refresh_screen(&mut self) -> Result<(), Error> {
+        Terminal::hide_caret()?;
+        Terminal::move_caret_to(Position::default())?;
         if self.should_quit {
             Terminal::clear_screen()?;
-            Terminal::print_stuff("Goodbye.\r\n")?;
+            Terminal::print("Goodbye.\r\n")?;
+        } else {
+            self.view.render()?;
+            Terminal::move_caret_to(Position {
+                col: self.location.x,
+                row: self.location.y,
+            })?;
         }
-        else {
-            View::render()?;
-            Terminal::move_cursor_to(Position{x_cord:0, y_cord:0})?;
-        }
-        Terminal::show_cursor()?;
+
+        Terminal::show_caret()?;
         Terminal::execute()?;
         Ok(())
     }
-    
-
-
-
-        
-
-
-
-
-
 }
